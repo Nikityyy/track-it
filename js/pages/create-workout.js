@@ -127,7 +127,10 @@ async function renderCreateWorkoutPage(params) {
   // Exercise name suggestions come from everything logged so far
   _exerciseIndex = null;
   getAllWorkouts().then(all => {
-    if (token === _editorRenderToken) _exerciseIndex = buildExerciseIndex(all);
+    if (token === _editorRenderToken) {
+      _exerciseIndex = buildExerciseIndex(all);
+      if (nameSuggestTarget(document.activeElement)) showNameSuggestions(document.activeElement);
+    }
   }).catch(() => {});
 }
 
@@ -1028,6 +1031,7 @@ function bindFinisherEvents() {
         const entriesEl = document.getElementById('finisher-entries');
         if (entriesEl.children.length > 1) {
           entry.remove();
+          Array.from(entriesEl.querySelectorAll('.finisher-entry')).forEach((el, idx) => { el.dataset.index = idx; });
           recordFormHistory();
         } else {
           showToast('Mindestens ein Eintrag erforderlich');

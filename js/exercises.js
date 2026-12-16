@@ -42,11 +42,16 @@ function exerciseKey(name) {
     return normalizeForSearch(exerciseBaseName(name));
 }
 
+function dateMs(dateStr) {
+    const t = dateStr ? new Date(dateStr).getTime() : NaN;
+    return Number.isFinite(t) ? t : 0;
+}
+
 /* Every exercise (and finisher entry with sets) across all workouts, newest
  * session first. */
 function buildExerciseIndex(workouts) {
     const map = new Map();
-    const add = (rawName, sets, mode, equipment, workout, source, position) => {
+    const add = (rawName, sets, mode, equipment, workout, source, position, workoutRank) => {
         const name = String(rawName || '');
         const key = exerciseKey(name);
         if (!key) return;
@@ -70,21 +75,29 @@ function buildExerciseIndex(workouts) {
             equipment: cleanEq,
             sets: Array.isArray(sets) ? sets : [],
             source,
-            position: Number.isInteger(position) ? position : null
+            position: Number.isInteger(position) ? position : null,
+            workoutRank: Number.isInteger(workoutRank) ? workoutRank : 0
         });
     };
 
-    for (const w of workouts || []) {
-        (w.exercises || []).forEach((ex, i) => add(ex.name, ex.sets, ex.mode, ex.equipment, w, 'exercise', i));
+    const sortedWorkouts = (workouts || []).slice().sort((a, b) => dateMs(b.date) - dateMs(a.date));
+    const typeWorkoutCount = {};
+    for (const w of sortedWorkouts) {
+        const type = w.type || 'Andere';
+        const hasExercises = (w.exercises && w.exercises.length > 0) ||
+            (w.finisher && w.finisher.type === 'NORMAL' && (w.finisher.entries || []).some(e => e.sets && e.sets.length));
+        const workoutRank = typeWorkoutCount[type] || 0;
+        if (hasExercises) typeWorkoutCount[type] = workoutRank + 1;
+        (w.exercises || []).forEach((ex, i) => add(ex.name, ex.sets, ex.mode, ex.equipment, w, 'exercise', i, workoutRank));
         if (w.finisher && w.finisher.type === 'NORMAL') {
             (w.finisher.entries || []).forEach((entry, i) => {
-                if (entry.sets && entry.sets.length) add(entry.name, entry.sets, entry.mode, null, w, 'finisher', i);
+                if (entry.sets && entry.sets.length) add(entry.name, entry.sets, entry.mode, null, w, 'finisher', i, workoutRank);
             });
         }
     }
 
     for (const item of map.values()) {
-        item.sessions.sort((a, b) => new Date(b.date) - new Date(a.date));
+        item.sessions.sort((a, b) => dateMs(b.date) - dateMs(a.date));
         item.lastDate = item.sessions[0] ? item.sessions[0].date : null;
         // Show the name the way it was written most recently
         item.name = exerciseBaseName(item.sessions[0].fullName) || item.name;
@@ -98,18 +111,24 @@ function buildExerciseIndex(workouts) {
                     count: 0,
                     lastDate: s.date,
                     exercise: { count: 0, posSum: 0, posCount: 0 },
-                    finisher: { count: 0, posSum: 0, posCount: 0 }
+                    finisher: { count: 0, posSum: 0, posCount: 0 },
+                    slots: []
                 };
             }
             const ts = stats[type];
             ts.count++;
-            if (new Date(s.date) > new Date(ts.lastDate)) ts.lastDate = s.date;
+            if (dateMs(s.date) > dateMs(ts.lastDate)) ts.lastDate = s.date;
             const bucket = s.source === 'finisher' ? ts.finisher : ts.exercise;
             bucket.count++;
             if (Number.isInteger(s.position)) {
                 bucket.posSum += s.position;
                 bucket.posCount++;
             }
+            ts.slots.push({
+                workoutRank: Number.isInteger(s.workoutRank) ? s.workoutRank : 0,
+                source: s.source,
+                position: s.position
+            });
         }
         item.typeStats = stats;
 
@@ -117,7 +136,7 @@ function buildExerciseIndex(workouts) {
         let bestStat = null;
         for (const [type, st] of Object.entries(stats)) {
             st.defaults = inferExerciseDefaults(item.sessions.filter(s => (s.workoutType || 'Andere') === type));
-            if (!bestStat || st.count > bestStat.count || (st.count === bestStat.count && new Date(st.lastDate) > new Date(bestStat.lastDate))) {
+            if (!bestStat || st.count > bestStat.count || (st.count === bestStat.count && dateMs(st.lastDate) > dateMs(bestStat.lastDate))) {
                 bestType = type;
                 bestStat = st;
             }
@@ -173,21 +192,28 @@ function inferExerciseDefaults(sessions) {
     return { mode, sets: bestSets, equipment: bestEquipment };
 }
 
+/* Score how well an exercise fits the selected workout type and card slot.
+ * Weights recent workouts of this type exponentially (0.75^k) so a steady
+ * routine holds #1 across occasional swaps while a real routine change takes
+ * over within a few sessions, and weights exact slot matches strongly enough
+ * that more-frequent exercises from other slots do not crowd this slot out. */
 function scoreTypeMatch(typeStat, position, source) {
     if (!typeStat) return 0;
-    let factor = 1;
-    if (Number.isInteger(position) && position >= 0) {
-        const preferred = source === 'finisher' ? typeStat.finisher : typeStat.exercise;
-        const fallback = source === 'finisher' ? typeStat.exercise : typeStat.finisher;
-        const bucket = preferred && preferred.posCount > 0 ? preferred : (fallback && fallback.posCount > 0 ? fallback : null);
-        if (bucket) {
-            const avgPos = bucket.posSum / bucket.posCount;
-            const distance = Math.abs(avgPos - position);
-            factor = 1 + 0.65 / (1 + distance);
-            if (preferred && preferred.count === 0) factor *= 0.85;
+    const slots = typeStat.slots;
+    if (!slots || !slots.length) return typeStat.count || 0;
+    const hasPos = Number.isInteger(position) && position >= 0;
+    let score = 0;
+    for (const s of slots) {
+        const recency = Math.pow(0.75, s.workoutRank);
+        const sourceFactor = !source || s.source === source ? 1 : 0.2;
+        let slotFactor = 1;
+        if (hasPos && Number.isInteger(s.position)) {
+            const distance = Math.abs(s.position - position);
+            slotFactor = 1 / Math.pow(1 + 2 * distance, 2);
         }
+        score += recency * sourceFactor * slotFactor;
     }
-    return typeStat.count * factor;
+    return score;
 }
 
 /* Names for the suggestion list: prioritizes exercises logged in the active
@@ -254,9 +280,9 @@ function suggestExercises(index, query, options = {}) {
             if (a._startsWith !== b._startsWith) return a._startsWith ? -1 : 1;
         }
         return (b._score - a._score)
-            || (new Date(b.typeLastDate) - new Date(a.typeLastDate))
+            || (dateMs(b.typeLastDate) - dateMs(a.typeLastDate))
             || (b.count - a.count)
-            || (new Date(b.lastDate) - new Date(a.lastDate));
+            || (dateMs(b.lastDate) - dateMs(a.lastDate));
     });
 
     otherMatches.sort((a, b) => {
@@ -264,7 +290,7 @@ function suggestExercises(index, query, options = {}) {
             if (a.isOlder !== b.isOlder) return a.isOlder ? 1 : -1;
             if (a._startsWith !== b._startsWith) return a._startsWith ? -1 : 1;
         }
-        return (b.count - a.count) || (new Date(b.lastDate) - new Date(a.lastDate));
+        return (b.count - a.count) || (dateMs(b.lastDate) - dateMs(a.lastDate));
     });
 
     return typeMatches.slice(0, limit).concat(otherMatches).slice(0, limit).map(entry => {

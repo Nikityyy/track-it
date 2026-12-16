@@ -141,6 +141,78 @@ assert.equal(context.formatSuggestionAge('2026-05-25T10:00:00Z', refNow), 'vor 3
 assert.equal(context.formatSuggestionAge('2026-04-01T10:00:00Z', refNow), 'vor 3 M.');
 console.log('✓ Type-aware, slot-aware & search-all suggestions');
 
+// ── 2b2. Steady routine slot order beats total count from other slots ──
+// Older sessions only had Lateral Raises (11x total), recent sessions follow a fixed 4-exercise slot order
+const vtWorkouts = [
+  // Pass unsorted to verify buildExerciseIndex handles arbitrary workout order
+  { workoutId: 'vt-old-1', type: 'V-Taper', name: 'V-Taper', date: day(27), exercises: [{ name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }] },
+  { workoutId: 'vt-old-2', type: 'V-Taper', name: 'V-Taper', date: day(26), exercises: [{ name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }] },
+  { workoutId: 'vt-old-3', type: 'V-Taper', name: 'V-Taper', date: day(25), exercises: [{ name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }] },
+  { workoutId: 'vt-old-4', type: 'V-Taper', name: 'V-Taper', date: day(24), exercises: [{ name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }] },
+  { workoutId: 'vt-old-5', type: 'V-Taper', name: 'V-Taper', date: day(23), exercises: [{ name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }] },
+  { workoutId: 'vt-mid-1', type: 'V-Taper', name: 'V-Taper', date: day(20), exercises: [
+    { name: '14kg KH | Anchored Weighted Rows', mode: 'normal', sets: [S('Satz 1', 10, 8)] },
+    { name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }
+  ] },
+  { workoutId: 'vt-mid-2', type: 'V-Taper', name: 'V-Taper', date: day(19), exercises: [
+    { name: '14kg KH | Anchored Weighted Rows', mode: 'normal', sets: [S('Satz 1', 10, 8)] },
+    { name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }
+  ] },
+  { workoutId: 'vt-mid-3', type: 'V-Taper', name: 'V-Taper', date: day(18), exercises: [
+    { name: '14kg KH | Anchored Weighted Rows', mode: 'normal', sets: [S('Satz 1', 10, 8)] },
+    { name: 'BW | Defizit-Liegestütze', mode: 'normal', sets: [S('Satz 1', 12, 8)] },
+    { name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }
+  ] },
+  { workoutId: 'vt-mid-4', type: 'V-Taper', name: 'V-Taper', date: day(17), exercises: [
+    { name: '14kg KH | Anchored Weighted Rows', mode: 'normal', sets: [S('Satz 1', 10, 8)] },
+    { name: 'BW | Defizit-Liegestütze', mode: 'normal', sets: [S('Satz 1', 12, 8)] },
+    { name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }
+  ] },
+  { workoutId: 'vt-new-2', type: 'V-Taper', name: 'V-Taper', date: day(14), exercises: [
+    { name: '14.5kg KH | Beidarmiges KH-Rudern', mode: 'normal', sets: [S('Satz 1', 10, 8)] },
+    { name: '14kg KH | Anchored Weighted Rows', mode: 'normal', sets: [S('Satz 1', 10, 8)] },
+    { name: 'BW | Defizit-Liegestütze', mode: 'normal', sets: [S('Satz 1', 12, 8)] },
+    { name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }
+  ] },
+  { workoutId: 'vt-new-1', type: 'V-Taper', name: 'V-Taper', date: day(10), exercises: [
+    { name: '14.5kg KH | Beidarmiges KH-Rudern', mode: 'normal', sets: [S('Satz 1', 10, 8)] },
+    { name: '14kg KH | Anchored Weighted Rows', mode: 'normal', sets: [S('Satz 1', 10, 8)] },
+    { name: 'BW | Defizit-Liegestütze', mode: 'normal', sets: [S('Satz 1', 12, 8)] },
+    { name: '5kg KH | Lateral Raises', mode: 'normal', sets: [S('Satz 1', 15, 8)] }
+  ] }
+];
+const vtIndex = context.buildExerciseIndex(vtWorkouts);
+assert.equal(context.suggestExercises(vtIndex, '', { workoutType: 'V-Taper', position: 0, source: 'exercise' })[0].name, 'KH | Beidarmiges KH-Rudern', 'recent slot-0 opener beats 11x slot-3 exercise');
+assert.equal(context.suggestExercises(vtIndex, '', { workoutType: 'V-Taper', position: 1, source: 'exercise' })[0].name, 'KH | Anchored Weighted Rows', 'slot 1 suggests recent slot-1 exercise even with slot 0 empty');
+assert.equal(context.suggestExercises(vtIndex, '', { workoutType: 'V-Taper', position: 2, source: 'exercise' })[0].name, 'BW | Defizit-Liegestütze', 'slot 2 suggests recent slot-2 exercise');
+assert.equal(context.suggestExercises(vtIndex, '', { workoutType: 'V-Taper', position: 3, source: 'exercise' })[0].name, 'KH | Lateral Raises', 'slot 3 suggests slot-3 exercise');
+
+// One-off swap keeps the usual slot exercise #1, while 3+ consecutive changes take over #1
+const oneOffWorkouts = [
+  { workoutId: 'r0', type: 'Push', name: 'Push', date: day(1), exercises: [{ name: 'Kabel Flys', mode: 'normal', sets: [S('Satz 1', 12, 8)] }] },
+  ...Array.from({ length: 6 }, (_, i) => ({
+    workoutId: 'r' + (i + 1), type: 'Push', name: 'Push', date: day(3 + i * 3),
+    exercises: [{ name: 'Bankdrücken', mode: 'normal', sets: [S('Satz 1', 8, 8)] }]
+  }))
+];
+const oneOffIndex = context.buildExerciseIndex(oneOffWorkouts);
+const oneOffSlot0 = context.suggestExercises(oneOffIndex, '', { workoutType: 'Push', position: 0, source: 'exercise' });
+assert.equal(oneOffSlot0[0].name, 'Bankdrücken', 'one-off substitution leaves regular exercise at #1');
+assert.equal(oneOffSlot0[1].name, 'Kabel Flys', 'recent one-off substitution still appears right behind at #2');
+
+const shiftedWorkouts = [
+  { workoutId: 's0', type: 'Push', name: 'Push', date: day(1), exercises: [{ name: 'Schrägbank', mode: 'normal', sets: [S('Satz 1', 8, 8)] }] },
+  { workoutId: 's1', type: 'Push', name: 'Push', date: day(3), exercises: [{ name: 'Schrägbank', mode: 'normal', sets: [S('Satz 1', 8, 8)] }] },
+  { workoutId: 's2', type: 'Push', name: 'Push', date: day(5), exercises: [{ name: 'Schrägbank', mode: 'normal', sets: [S('Satz 1', 8, 8)] }] },
+  ...Array.from({ length: 8 }, (_, i) => ({
+    workoutId: 'old' + i, type: 'Push', name: 'Push', date: day(8 + i * 2),
+    exercises: [{ name: 'Bankdrücken', mode: 'normal', sets: [S('Satz 1', 8, 8)] }]
+  }))
+];
+const shiftedIndex = context.buildExerciseIndex(shiftedWorkouts);
+assert.equal(context.suggestExercises(shiftedIndex, '', { workoutType: 'Push', position: 0, source: 'exercise' })[0].name, 'Schrägbank', '3 consecutive workouts with a new exercise make it #1');
+console.log('✓ Routine slot order and recency tests passed');
+
 // ── 2c. Default mode & set count inference ──
 const defaultsIndex = context.buildExerciseIndex([
   { workoutId: 'd1', type: 'Push', name: 'Push', date: day(1), exercises: [
